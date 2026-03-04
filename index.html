@@ -1,0 +1,835 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>FRED: Food Destiny RPG (Single File)</title>
+
+  <style>
+    body{
+      margin:0;
+      background:black;
+      overflow:hidden;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      color:#fff;
+    }
+    #wrap{
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 10px;
+    }
+    canvas{
+      display:block;
+      width:100%;
+      height:auto;
+      background:#050505;
+      border:4px solid white;
+      border-radius: 12px;
+    }
+
+    #touchUI{
+      margin-top: 10px;
+      display:flex;
+      justify-content:space-between;
+      gap: 12px;
+      padding: 10px;
+      background:linear-gradient(#141414,#0b0b0b);
+      border:2px solid #333;
+      border-radius: 12px;
+    }
+
+    .dpad{ display:flex; flex-direction:column; gap: 8px; }
+    .dpad .row{ display:flex; gap: 8px; justify-content:center; }
+    .actions{ display:flex; flex-direction:column; gap: 10px; align-items:flex-end; }
+
+    .tbtn{
+      background:linear-gradient(#262626,#151515);
+      color:#fff;
+      border:2px solid #4a4a4a;
+      border-radius: 14px;
+      padding: 12px 14px;
+      font-size: 18px;
+      min-width: 64px;
+      touch-action: manipulation;
+      box-shadow: 0 3px 0 #0a0a0a;
+    }
+    .tbtn:active{
+      transform: translateY(2px);
+      box-shadow: 0 1px 0 #0a0a0a;
+    }
+    .big{
+      min-width: 120px;
+      font-weight: 900;
+      letter-spacing: 1px;
+    }
+
+    #tip{
+      margin-top: 8px;
+      color:#ddd;
+      font-size: 14px;
+      text-align:center;
+    }
+
+    #volPanel{
+      margin-top: 8px;
+      padding: 10px;
+      background: #111;
+      border: 2px solid #333;
+      border-radius: 12px;
+      color: #ddd;
+    }
+    .volRow{
+      display:flex;
+      align-items:center;
+      gap:10px;
+      margin: 6px 0;
+    }
+    .volRow label{
+      width: 90px;
+      font-size: 14px;
+    }
+    .volRow input[type="range"]{
+      width: 100%;
+    }
+  </style>
+</head>
+
+<body>
+  <div id="wrap">
+    <canvas id="gameCanvas" width="1000" height="600"></canvas>
+
+    <!-- Touch controls -->
+    <div id="touchUI">
+      <div class="dpad">
+        <button class="tbtn" data-hold="up">▲</button>
+        <div class="row">
+          <button class="tbtn" data-hold="left">◀</button>
+          <button class="tbtn" data-hold="down">▼</button>
+          <button class="tbtn" data-hold="right">▶</button>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="tbtn big" id="btnA">A</button>
+        <button class="tbtn big" id="btnB">B</button>
+      </div>
+    </div>
+
+    <div id="tip">
+      Move with ▲▼◀▶. Tap <b>A</b> to select/confirm. Tap <b>B</b> to go back.
+    </div>
+
+    <div id="volPanel">
+      <div class="volRow">
+        <label>🎵 Music</label>
+        <input id="musicVol" type="range" min="0" max="100" value="35">
+      </div>
+      <div class="volRow">
+        <label>🔊 SFX</label>
+        <input id="sfxVol" type="range" min="0" max="100" value="70">
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+
+    // ---------- Touch controls ----------
+    const hold = { up:false, down:false, left:false, right:false };
+    let pressA = false;
+    let pressB = false;
+
+    function setupTouch() {
+      document.querySelectorAll("[data-hold]").forEach((btn) => {
+        const dir = btn.getAttribute("data-hold");
+        const down = (e) => { e.preventDefault(); startAudioOnce(); hold[dir] = true; };
+        const up   = (e) => { e.preventDefault(); hold[dir] = false; };
+        btn.addEventListener("pointerdown", down);
+        btn.addEventListener("pointerup", up);
+        btn.addEventListener("pointercancel", up);
+        btn.addEventListener("pointerleave", up);
+      });
+
+      document.getElementById("btnA").addEventListener("pointerdown",(e)=>{
+        e.preventDefault(); startAudioOnce(); pressA=true;
+      });
+      document.getElementById("btnB").addEventListener("pointerdown",(e)=>{
+        e.preventDefault(); startAudioOnce(); pressB=true;
+      });
+    }
+    setupTouch();
+
+    // ---------- Keyboard optional ----------
+    const keys = {};
+    document.addEventListener("keydown",(e)=>{ keys[e.key]=true; startAudioOnce(); });
+    document.addEventListener("keyup",(e)=>{ keys[e.key]=false; });
+
+    // ---------- Volume sliders ----------
+    const musicVolEl = document.getElementById("musicVol");
+    const sfxVolEl   = document.getElementById("sfxVol");
+    let musicVol = musicVolEl ? (musicVolEl.value/100) : 0.35;
+    let sfxVol   = sfxVolEl ? (sfxVolEl.value/100) : 0.70;
+
+    // ---------- Audio ----------
+    let audioStarted = false;
+    let audioCtx = null;
+    let musicGain = null;
+    let musicTimer = null;
+
+    function startAudioOnce(){
+      if(audioStarted) return;
+      audioStarted = true;
+
+      try{
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+        musicGain = audioCtx.createGain();
+        musicGain.gain.value = musicVol * 0.08;
+        musicGain.connect(audioCtx.destination);
+
+        const melody = [262, 330, 392, 330, 294, 330, 392, 523, 392, 330];
+        let i = 0;
+        musicTimer = setInterval(()=>{
+          const osc = audioCtx.createOscillator();
+          osc.type = "square";
+          osc.frequency.value = melody[i % melody.length];
+          osc.connect(musicGain);
+          osc.start();
+          osc.stop(audioCtx.currentTime + 0.12);
+          i++;
+        }, 160);
+
+        musicVolEl.addEventListener("input", ()=>{
+          musicVol = musicVolEl.value/100;
+          musicGain.gain.value = musicVol * 0.08;
+        });
+        sfxVolEl.addEventListener("input", ()=>{
+          sfxVol = sfxVolEl.value/100;
+        });
+
+      }catch(e){}
+    }
+
+    function sfx(type){
+      if(!audioCtx) return;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+
+      const vol = Math.max(0, Math.min(1, sfxVol)) * 0.10;
+
+      if(type==="ok"){ osc.type="square"; osc.frequency.value=720; gain.gain.value=vol; osc.start(); osc.stop(audioCtx.currentTime+0.10); }
+      if(type==="bad"){ osc.type="sawtooth"; osc.frequency.value=150; gain.gain.value=vol; osc.start(); osc.stop(audioCtx.currentTime+0.12); }
+      if(type==="hit"){ osc.type="square"; osc.frequency.value=430; gain.gain.value=vol; osc.start(); osc.stop(audioCtx.currentTime+0.08); }
+      if(type==="win"){ osc.type="square"; osc.frequency.value=960; gain.gain.value=vol; osc.start(); osc.stop(audioCtx.currentTime+0.18); }
+    }
+
+    // ---------- Game state ----------
+    let state = "intro";
+    let weapon = "";
+    let score = 0;
+    let hp = 100;
+    let maxHp = 100;
+
+    let timerLeft = 20;
+    let timerId = null;
+
+    let qIndex = 0;
+    let roomIndex = 0;
+
+    // Map
+    const fred = { x: 120, y: 430, s: 26, step:0, moving:false };
+    const stall = { x: 780, y: 220, w: 160, h: 170 };
+    const bin   = { x: 640, y: 420, w: 60, h: 70 };
+
+    // effects
+    let shake = 0;
+    let redFlash = 0;
+
+    function triggerHitFX(){ shake = 10; redFlash = 0.35; }
+    function applyFXOverlay(){
+      if(redFlash > 0){
+        ctx.fillStyle = `rgba(255,0,0,${redFlash})`;
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        redFlash -= 0.05;
+        if(redFlash < 0) redFlash = 0;
+      }
+    }
+
+    const enemies = [
+      { type:"slime",  name:"Rotten Rice Slime", q:"What gas is produced when food rots in landfills?", choices:["Methane","Oxygen","Helium"], a:0, hp:100 },
+      { type:"goblin", name:"Waste Goblin", q:"Best way to reduce food waste at a hawker?", choices:["Order what you can finish","Always buy extra","Throw away leftovers"], a:0, hp:110 },
+      { type:"bat",    name:"Smog Bat", q:"Food waste increases which global issue?", choices:["Climate change","More sunshine","Less rain"], a:0, hp:120 },
+      { type:"troll",  name:"Trash Troll", q:"Composting helps by…", choices:["Reducing landfill waste","Making more trash","Stopping all bacteria"], a:0, hp:130 },
+      { type:"ogre",   name:"Grease Ogre", q:"Wasting food also wastes…", choices:["Water used to grow food","Air in the sky","Metal in phones"], a:0, hp:140 },
+      { type:"phantom",name:"Mold Phantom", q:"What should you do with safe leftovers?", choices:["Store and eat later","Leave on table overnight","Throw immediately"], a:0, hp:150 },
+      { type:"serpent",name:"Bin Serpent", q:"Sharing extra food with others is…", choices:["Responsible","Impossible","Wasteful"], a:0, hp:160 },
+      { type:"knight", name:"Spoil Knight", q:"A smart portion choice is…", choices:["Smaller first, add more if needed","Biggest portion always","Skip meals"], a:0, hp:170 },
+      { type:"swarm",  name:"Germ Swarm", q:"Food waste can cause more…", choices:["Pests (rats/flies)","Unicorns","Clean air"], a:0, hp:180 },
+      { type:"boss",   name:"BOSS: Toxic Titan", q:"Which is a good habit to prevent waste?", choices:["Plan meals","Buy more than needed","Ignore expiry"], a:0, hp:230 }
+    ];
+
+    const rooms = [
+      { title:"Room 1", problem:"Your friend orders too much at a buffet.", choices:["Take small portions first","Take more","Say nothing"], good:0 },
+      { title:"Room 2", problem:"Leftovers untouched on the table.", choices:["Pack and keep for later","Throw away","Leave it"], good:0 },
+      { title:"Room 3", problem:"Host cooked too much rice.", choices:["Share with neighbours","Bin it","Hide it"], good:0 },
+      { title:"Room 4", problem:"Snacks opened but not finished.", choices:["Close and store","Throw away","Open more"], good:0 },
+      { title:"Room 5", problem:"Food expiring soon.", choices:["Eat/Freeze it first","Ignore it","Buy new"], good:0 },
+      { title:"Room 6", problem:"Someone wants to over-order delivery.", choices:["Suggest smaller order","Agree","Order extra"], good:0 },
+      { title:"Room 7", problem:"Event has extra food.", choices:["Donate/share safely","Trash all","Do nothing"], good:0 },
+      { title:"Room 8", problem:"Restaurant bins full daily.", choices:["Improve portions/storage","Throw faster","Buy more bins"], good:0 },
+      { title:"Room 9", problem:"Community event excess food.", choices:["Plan quantities + sign-ups","Cook double next time","Don’t plan"], good:0 },
+      { title:"Room 10", problem:"Friend keeps wasting drinks/food.", choices:["Encourage change","Laugh","Waste together"], good:0 }
+    ];
+
+    // ---------- Canvas buttons ----------
+    let buttons = [];
+    function addButton(x,y,w,h,label,onClick){ buttons.push({x,y,w,h,label,onClick}); }
+    function hitBtn(px,py,b){ return px>=b.x && px<=b.x+b.w && py>=b.y && py<=b.y+b.h; }
+
+    canvas.addEventListener("pointerdown",(e)=>{
+      startAudioOnce();
+      const r = canvas.getBoundingClientRect();
+      const px = (e.clientX - r.left) * (canvas.width / r.width);
+      const py = (e.clientY - r.top)  * (canvas.height / r.height);
+      for(const b of buttons){
+        if(hitBtn(px,py,b)){ b.onClick(); break; }
+      }
+    });
+
+    // ---------- Timer ----------
+    function startTimer(){
+      stopTimer();
+      timerLeft = 20;
+      timerId = setInterval(()=>{
+        timerLeft--;
+        if(timerLeft<=0){
+          timerLeft=0;
+          stopTimer();
+          timeOutPenalty();
+        }
+      },1000);
+    }
+    function stopTimer(){
+      if(timerId){ clearInterval(timerId); timerId=null; }
+    }
+
+    function timeOutPenalty(){
+      sfx("bad");
+      triggerHitFX();
+      hp -= 12;
+      score -= 5;
+      if(hp<=0){ hp=0; state="badEnd"; return; }
+
+      if(state==="battle"){
+        qIndex++;
+        if(qIndex>=10) state="futureBad";
+        else { enemyHpMax = enemies[qIndex].hp; enemyHpNow = enemyHpMax; startTimer(); }
+      } else if(state==="party"){
+        roomIndex++;
+        if(roomIndex>=10) state="futureGood";
+        else startTimer();
+      }
+    }
+
+    // ---------- Drawing helpers ----------
+    function clear(){ ctx.fillStyle="#050505"; ctx.fillRect(0,0,canvas.width,canvas.height); }
+    function drawPanel(x,y,w,h){
+      ctx.fillStyle="rgba(0,0,0,0.85)";
+      ctx.fillRect(x,y,w,h);
+      ctx.strokeStyle="white";
+      ctx.lineWidth=3;
+      ctx.strokeRect(x,y,w,h);
+    }
+    function drawHUD(){
+      ctx.fillStyle="white";
+      ctx.font="16px monospace";
+      ctx.fillText(`Score: ${Math.floor(score)}`, 18, 26);
+
+      const bx=18, by=40, bw=180, bh=12;
+      ctx.fillStyle="#333"; ctx.fillRect(bx,by,bw,bh);
+      const pct = Math.max(0, Math.min(1, hp/maxHp));
+      ctx.fillStyle="#00ff7b"; ctx.fillRect(bx,by,bw*pct,bh);
+      ctx.strokeStyle="white"; ctx.strokeRect(bx,by,bw,bh);
+      ctx.fillStyle="white";
+      ctx.fillText(`HP: ${hp}/${maxHp}`, 210, 52);
+
+      if(state==="battle" || state==="party"){
+        ctx.fillStyle="yellow";
+        ctx.fillText(`Time: ${timerLeft}s`, 860, 26);
+      }
+    }
+    function dialogueBox(lines){
+      drawPanel(40, 405, 920, 165);
+      ctx.fillStyle="white";
+      ctx.font="18px monospace";
+      let ty=440;
+      for(const line of lines){ ctx.fillText(line, 62, ty); ty += 28; }
+    }
+    function drawButtons(){
+      for(const b of buttons){
+        ctx.fillStyle="rgba(30,30,30,0.95)";
+        ctx.fillRect(b.x,b.y,b.w,b.h);
+        ctx.strokeStyle="white";
+        ctx.lineWidth=2;
+        ctx.strokeRect(b.x,b.y,b.w,b.h);
+        ctx.fillStyle="white";
+        ctx.font="18px monospace";
+        ctx.fillText(b.label, b.x+14, b.y+34);
+      }
+    }
+
+    // Walking animation
+    function drawFred(px,py,step,moving){
+      ctx.fillStyle="#ffffff"; ctx.fillRect(px,py,fred.s,fred.s);
+      ctx.fillStyle="#00c2ff"; ctx.fillRect(px+4,py+12,fred.s-8,8);
+      ctx.fillStyle="#ffd7b5"; ctx.fillRect(px+6,py+4,fred.s-12,8);
+
+      ctx.fillStyle="#000";
+      const blink = (Math.floor(step/12)%8===0);
+      if(!blink){ ctx.fillRect(px+9,py+7,3,3); ctx.fillRect(px+fred.s-12,py+7,3,3); }
+      else      { ctx.fillRect(px+9,py+8,3,1); ctx.fillRect(px+fred.s-12,py+8,3,1); }
+
+      const frame = Math.floor(step/6) % 2;
+      ctx.fillStyle="#000";
+      if(!moving){
+        ctx.fillRect(px+8,  py+fred.s-4, 4, 4);
+        ctx.fillRect(px+fred.s-12, py+fred.s-4, 4, 4);
+      } else if(frame===0){
+        ctx.fillRect(px+6,  py+fred.s-4, 4, 4);
+        ctx.fillRect(px+fred.s-10, py+fred.s-4, 4, 4);
+      } else {
+        ctx.fillRect(px+10, py+fred.s-4, 4, 4);
+        ctx.fillRect(px+fred.s-14, py+fred.s-4, 4, 4);
+      }
+    }
+
+    function drawEnemy(type, wobble){
+      const cx = 800, cy = 190 + Math.sin(wobble)*6;
+      ctx.fillStyle="rgba(0,0,0,0.35)";
+      ctx.beginPath(); ctx.ellipse(cx, cy+70, 45, 12, 0, 0, Math.PI*2); ctx.fill();
+
+      ctx.fillStyle="#ff4444";
+      if(type==="slime"){
+        ctx.beginPath(); ctx.ellipse(cx, cy+20, 50, 35, 0, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle="#000"; ctx.fillRect(cx-18, cy+12, 8, 8); ctx.fillRect(cx+10, cy+12, 8, 8);
+      } else if(type==="boss"){
+        ctx.fillRect(cx-70, cy-10, 140, 110);
+        ctx.fillStyle="#000"; ctx.fillRect(cx-30, cy+25, 14, 14); ctx.fillRect(cx+16, cy+25, 14, 14);
+        ctx.fillRect(cx-20, cy+60, 40, 10);
+        ctx.fillStyle="#fff"; ctx.fillRect(cx-80, cy-15, 12, 25); ctx.fillRect(cx+68, cy-15, 12, 25);
+      } else {
+        ctx.fillRect(cx-55, cy-5, 110, 80);
+        ctx.fillStyle="#000"; ctx.fillRect(cx-25, cy+20, 10, 10); ctx.fillRect(cx+15, cy+20, 10, 10);
+      }
+    }
+
+    function drawEnemyPanel(name, hpNow, hpMax){
+      ctx.fillStyle="rgba(0,0,0,0.35)";
+      ctx.fillRect(650,60,300,250);
+      ctx.strokeStyle="white";
+      ctx.strokeRect(650,60,300,250);
+
+      ctx.fillStyle="white";
+      ctx.font="16px monospace";
+      ctx.fillText(name, 660, 90);
+
+      const x=660, y=105, w=270, h=10;
+      ctx.fillStyle="#333"; ctx.fillRect(x,y,w,h);
+      const p = Math.max(0, Math.min(1, hpNow/hpMax));
+      ctx.fillStyle="#ff4444"; ctx.fillRect(x,y,w*p,h);
+      ctx.strokeStyle="white"; ctx.strokeRect(x,y,w,h);
+    }
+
+    // Scenes
+    function introScene(){
+      buttons=[];
+      clear();
+      ctx.fillStyle="white";
+      ctx.font="34px monospace";
+      ctx.fillText("FRED: FOOD DESTINY RPG", 200, 190);
+      ctx.font="18px monospace";
+      ctx.fillText("Single-file version ✅", 360, 235);
+
+      dialogueBox([
+        "Tap A to begin.",
+        "Order smart portions to save the future!"
+      ]);
+
+      if(pressA){ pressA=false; sfx("ok"); state="hawkerMap"; }
+    }
+
+    function hawkerMapScene(){
+      buttons=[];
+      for(let y=0;y<600;y+=40){
+        for(let x=0;x<1000;x+=40){
+          ctx.fillStyle=((x/40+y/40)%2===0) ? "#0d2f4f" : "#0b2742";
+          ctx.fillRect(x,y,40,40);
+        }
+      }
+
+      ctx.fillStyle="#7a3e00";
+      ctx.fillRect(stall.x, stall.y, stall.w, stall.h);
+      ctx.fillStyle="#c06a00";
+      ctx.fillRect(stall.x, stall.y, stall.w, 30);
+      ctx.fillStyle="white";
+      ctx.font="18px monospace";
+      ctx.fillText("HAWKER STALL", stall.x+18, stall.y+22);
+
+      ctx.fillStyle="#2d2d2d";
+      ctx.fillRect(bin.x, bin.y, bin.w, bin.h);
+      ctx.fillStyle="white";
+      ctx.font="14px monospace";
+      ctx.fillText("BIN", bin.x+16, bin.y+45);
+
+      const sp=3;
+      const beforeX = fred.x, beforeY = fred.y;
+
+      if(keys["ArrowUp"] || hold.up) fred.y -= sp;
+      if(keys["ArrowDown"] || hold.down) fred.y += sp;
+      if(keys["ArrowLeft"] || hold.left) fred.x -= sp;
+      if(keys["ArrowRight"] || hold.right) fred.x += sp;
+
+      fred.x = Math.max(0, Math.min(canvas.width-fred.s, fred.x));
+      fred.y = Math.max(0, Math.min(canvas.height-fred.s, fred.y));
+
+      fred.moving = (fred.x !== beforeX || fred.y !== beforeY);
+      if(fred.moving) fred.step++;
+
+      drawFred(fred.x, fred.y, fred.step, fred.moving);
+
+      dialogueBox([
+        "Part 1a: Walk to the stall (top-right).",
+        "Then tap A to order."
+      ]);
+
+      const near =
+        fred.x + fred.s > stall.x &&
+        fred.x < stall.x + stall.w &&
+        fred.y + fred.s > stall.y &&
+        fred.y < stall.y + stall.h;
+
+      if(near){
+        dialogueBox(["Fred reached the stall!", "Tap A to order."]);
+        if(pressA){ pressA=false; sfx("ok"); state="order"; }
+      }
+
+      applyFXOverlay();
+    }
+
+    function orderScene(){
+      buttons=[];
+      clear();
+      ctx.fillStyle="#0b2a4a";
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+
+      dialogueBox([
+        "Part 1b: Fred orders his food.",
+        "The stall owner asks: 'How much do you want?'"
+      ]);
+
+      addButton(80, 130, 840, 56, "Continue → Portion choice", ()=>{
+        sfx("ok"); state="portion";
+      });
+
+      drawButtons();
+      applyFXOverlay();
+    }
+
+    function portionScene(){
+      buttons=[];
+      clear();
+      ctx.fillStyle="#0b2a4a";
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+
+      dialogueBox([
+        "Part 1c: Choose a portion size.",
+        "This choice changes the future!"
+      ]);
+
+      addButton(120, 150, 760, 56, "Order MORE food (Battle future)", ()=>{
+        sfx("bad"); state="weapon";
+      });
+
+      addButton(120, 230, 760, 56, "Order LESS food (Party future)", ()=>{
+        sfx("ok"); state="party"; roomIndex=0; startTimer();
+      });
+
+      drawButtons();
+      applyFXOverlay();
+    }
+
+    function weaponScene(){
+      buttons=[];
+      clear();
+      ctx.fillStyle="#2b0000";
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+
+      dialogueBox([
+        "Part 2: Fred got EXTRA food and wasted it…",
+        "20 years later… bacteria monsters rise!",
+        "Choose a weapon:"
+      ]);
+
+      addButton(180, 180, 640, 56, "Sword ⚔ (bonus points)", ()=>{
+        weapon="Sword"; score += 30; sfx("hit"); startBattle();
+      });
+
+      addButton(180, 260, 640, 56, "Hammer 🔨 (bonus HP)", ()=>{
+        weapon="Hammer"; maxHp += 15; hp += 15; sfx("hit"); startBattle();
+      });
+
+      drawButtons();
+      applyFXOverlay();
+    }
+
+    // battle
+    let enemyHpNow = 100;
+    let enemyHpMax = 100;
+    let wobble = 0;
+
+    function startBattle(){
+      state="battle";
+      qIndex=0;
+      enemyHpMax = enemies[0].hp;
+      enemyHpNow = enemyHpMax;
+      startTimer();
+    }
+
+    function battleScene(){
+      buttons=[];
+      wobble += 0.08;
+
+      // shake
+      if(shake > 0){
+        const dx = (Math.random()-0.5) * shake;
+        const dy = (Math.random()-0.5) * shake;
+        ctx.setTransform(1,0,0,1,dx,dy);
+        shake *= 0.75;
+        if(shake < 0.5) shake = 0;
+      } else {
+        ctx.setTransform(1,0,0,1,0,0);
+      }
+
+      const grad = ctx.createLinearGradient(0,0,0,600);
+      grad.addColorStop(0,"#5a0000");
+      grad.addColorStop(1,"#050505");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+
+      ctx.fillStyle="rgba(0,0,0,0.3)";
+      ctx.fillRect(0,320,1000,80);
+
+      drawFred(160, 270, fred.step++, false);
+
+      const e = enemies[qIndex];
+      drawEnemyPanel(`Enemy ${qIndex+1}/10: ${e.name}`, enemyHpNow, enemyHpMax);
+      drawEnemy(e.type, wobble);
+
+      drawHUD();
+      dialogueBox(["Part 4: Fight bacteria by answering questions!", e.q]);
+
+      for(let i=0;i<3;i++){
+        addButton(60, 120 + i*70, 560, 56, `${i+1}) ${e.choices[i]}`, ()=>{
+          stopTimer();
+          if(i === e.a){
+            sfx("ok");
+            const dmg = 25 + timerLeft * 6;
+            enemyHpNow -= dmg;
+            score += dmg + 25;
+
+            if(enemyHpNow <= 0){
+              sfx("win");
+              qIndex++;
+              if(qIndex >= 10){ state="futureBad"; return; }
+              enemyHpMax = enemies[qIndex].hp;
+              enemyHpNow = enemyHpMax;
+              startTimer();
+            } else {
+              startTimer();
+            }
+          } else {
+            sfx("bad");
+            triggerHitFX();
+            hp -= 18;
+            score -= 10;
+            if(hp <= 0){ hp=0; state="badEnd"; }
+            else startTimer();
+          }
+        });
+      }
+
+      drawButtons();
+      ctx.setTransform(1,0,0,1,0,0);
+      applyFXOverlay();
+    }
+
+    // party
+    function partyScene(){
+      buttons=[];
+      const grad = ctx.createLinearGradient(0,0,0,600);
+      grad.addColorStop(0,"#003f22");
+      grad.addColorStop(1,"#050505");
+      ctx.fillStyle=grad;
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+
+      for(let i=0;i<8;i++){
+        ctx.fillStyle=["#ff4d4d","#ffd24d","#4dff7a","#4dd2ff"][i%4];
+        ctx.fillRect(120+i*100, 60, 18, 18);
+      }
+
+      drawHUD();
+
+      const r = rooms[roomIndex];
+      dialogueBox(["Part 5: Clean future party! 🎉", `${r.title}: ${r.problem}`]);
+
+      for(let i=0;i<3;i++){
+        addButton(90, 150+i*70, 820, 56, `${i+1}) ${r.choices[i]}`, ()=>{
+          stopTimer();
+          if(i === r.good){
+            sfx("ok");
+            score += 20 + timerLeft * 5;
+          } else {
+            sfx("bad");
+            score -= 8;
+          }
+          roomIndex++;
+          if(roomIndex>=10) state="futureGood";
+          else startTimer();
+        });
+      }
+
+      drawButtons();
+      applyFXOverlay();
+    }
+
+    function futureBadScene(){
+      buttons=[];
+      clear();
+      ctx.fillStyle="#1a0000";
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+
+      dialogueBox([
+        "20 years later…",
+        "The sky smells bad. People are sick.",
+        "Fred wants to go back and fix it."
+      ]);
+
+      ctx.fillStyle="white";
+      ctx.font="18px monospace";
+      ctx.fillText(`Final Score: ${Math.floor(score)}`, 400, 130);
+
+      addButton(180, 230, 640, 56, "Go back in time (portion choice)", ()=>{
+        sfx("ok"); hp=maxHp; stopTimer(); state="portion";
+      });
+
+      addButton(180, 310, 640, 56, "End Game", ()=>{
+        sfx("bad"); state="end";
+      });
+
+      drawButtons();
+      applyFXOverlay();
+    }
+
+    function futureGoodScene(){
+      buttons=[];
+      clear();
+      ctx.fillStyle="#002b12";
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+
+      dialogueBox([
+        "20 years later…",
+        "The world is clean and healthy 🌍",
+        "Fred feels proud!"
+      ]);
+
+      ctx.fillStyle="white";
+      ctx.font="18px monospace";
+      ctx.fillText(`Final Score: ${Math.floor(score)}`, 400, 130);
+
+      addButton(180, 260, 640, 56, "End Game", ()=>{
+        sfx("win"); state="end";
+      });
+
+      addButton(180, 340, 640, 56, "Play Again", ()=>{
+        location.reload();
+      });
+
+      drawButtons();
+      applyFXOverlay();
+    }
+
+    function badEndScene(){
+      buttons=[];
+      clear();
+      ctx.fillStyle="black";
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+
+      dialogueBox([
+        "GAME OVER",
+        "The bacteria overwhelmed the city…",
+        "Try again!"
+      ]);
+
+      ctx.fillStyle="white";
+      ctx.font="18px monospace";
+      ctx.fillText(`Score: ${Math.floor(score)}`, 450, 140);
+
+      addButton(180, 280, 640, 56, "Restart", ()=>{
+        location.reload();
+      });
+
+      drawButtons();
+      applyFXOverlay();
+    }
+
+    function endScene(){
+      buttons=[];
+      clear();
+      ctx.fillStyle="black";
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+
+      let rank = "Rookie";
+      if(score >= 900) rank = "Legendary Food Hero";
+      else if(score >= 600) rank = "Eco Guardian";
+      else if(score >= 300) rank = "Food Warrior";
+
+      dialogueBox([
+        "Part 6: Game End ✅",
+        `Final Score: ${Math.floor(score)} | Rank: ${rank}`,
+        "Small choices today change the future!"
+      ]);
+
+      addButton(180, 320, 640, 56, "Play Again", ()=>{
+        location.reload();
+      });
+
+      drawButtons();
+      applyFXOverlay();
+    }
+
+    // main loop
+    function loop(){
+      ctx.setTransform(1,0,0,1,0,0);
+      if(state==="intro") introScene();
+      else if(state==="hawkerMap") hawkerMapScene();
+      else if(state==="order") orderScene();
+      else if(state==="portion") portionScene();
+      else if(state==="weapon") weaponScene();
+      else if(state==="battle") battleScene();
+      else if(state==="party") partyScene();
+      else if(state==="futureBad") futureBadScene();
+      else if(state==="futureGood") futureGoodScene();
+      else if(state==="badEnd") badEndScene();
+      else if(state==="end") endScene();
+
+      pressA = false;
+      pressB = false;
+      requestAnimationFrame(loop);
+    }
+    loop();
+  </script>
+</body>
+</html>
